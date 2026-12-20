@@ -10,16 +10,16 @@
 
 不需要安装 Node.js、Playwright 或独立浏览器，也不用把 UOOC 账号密码交给脚本——登录后打开课程页，点击「继续学习」即可。
 
-> **v3.0.1 新特性：** 含图题不再只能手动截图。网页原图可以直接读取；跨域题图可通过油猴读取；公式、Canvas 等复杂内容会尝试局部截图；下一题写着“同上图”时，会自动复用前一道含图题的图片。自动获取失败时仍保留人工补图。
+> **v3.0.1 新特性：** 含图题不再只能手动截图。网页原图可以直接读取；跨域题图可通过油猴读取；公式、Canvas 等复杂内容会尝试局部截图；下一题写着“同上图”时，会尝试复用前面最近一道含图题的图片。自动获取失败时仍保留人工补图。
 
-[**🚀 安装 v3.0.1 主版**](https://raw.githubusercontent.com/ZevenXiao/UOOC-Auto/v3.0.1/uooc-helper.user.js) · [**📦 安装内联版**](https://raw.githubusercontent.com/ZevenXiao/UOOC-Auto/v3.0.1/dist/uooc-helper-inline.user.js) · [快速开始](#快速开始) · [功能一览](#功能一览) · [常见问题](#常见问题) · [Release 说明](https://github.com/ZevenXiao/UOOC-Auto/releases/tag/v3.0.1)
+[**🚀 安装 v3.0.1 主版**](https://raw.githubusercontent.com/7evenXiao/UOOC-Auto/v3.0.1/uooc-helper.user.js) · [**📦 安装内联版**](https://raw.githubusercontent.com/7evenXiao/UOOC-Auto/v3.0.1/dist/uooc-helper-inline.user.js) · [快速开始](#-快速开始) · [功能一览](#-功能一览) · [常见问题](#-常见问题) · [Release 说明](https://github.com/7evenXiao/UOOC-Auto/releases/tag/v3.0.1)
 
 ## ✨ 为什么选择 UOOC-Auto
 
 - **装一个油猴脚本就能用** — 无需 Node.js、Playwright 或额外客户端，不保存 UOOC 账号密码，登录由你自己完成。
 - **后台连播，省心省时间** — 切换窗口后视频暂停会自动尝试续播，支持静音和 1× / 1.25× / 1.5× / 2× 倍速，可同时打开多个课程标签页。
 - **视频和测验都能自动处理** — 不只是刷视频：支持视频弹题、章节测验、选择题、判断题、填空题和文本框/下拉菜单混排题，复杂组合题也能逐小问作答。
-- **真正实现无需人工干预** — 面对测试各种复杂结构的多含图题目均能自动作答。
+- **多图题也能自动处理** — 题图可读取时，无需逐张上传。遇到无法读取的必需图片，助手会提示手动补图。
 - **内置 AI 对话框** — 可以查看提取到的题干、补传局部截图、补充条件、追问解题过程，也可以手动接管答题。
 - **流程不容易卡住** — 支持暂停/停止、断点续扫、缺图暂存、验证失败转人工、人工补答后自动恢复播放，并在标签页标题显示当前状态。
 - **自动交卷与后续跳转** — 平台确认后自动点击确认、提交、确定；遇到阿里云验证控件会自动尝试勾选并有限重试，失败则等待人工完成。
@@ -47,8 +47,8 @@
 
 | 版本 | 适用情况 |
 | --- | --- |
-| [**主版 `uooc-helper.user.js`**](https://raw.githubusercontent.com/ZevenXiao/UOOC-Auto/v3.0.1/uooc-helper.user.js) | **推荐**。通过油猴 `@require` 加载固定版本 html2canvas 1.4.1。 |
-| [**内联版 `dist/uooc-helper-inline.user.js`**](https://raw.githubusercontent.com/ZevenXiao/UOOC-Auto/v3.0.1/dist/uooc-helper-inline.user.js) | 无法访问 jsDelivr 时选用；已内置 html2canvas，离线可用，课程和 AI 请求仍需联网。 |
+| [**主版 `uooc-helper.user.js`**](https://raw.githubusercontent.com/7evenXiao/UOOC-Auto/v3.0.1/uooc-helper.user.js) | **推荐**。通过油猴 `@require` 加载固定版本 html2canvas 1.4.1。 |
+| [**内联版 `dist/uooc-helper-inline.user.js`**](https://raw.githubusercontent.com/7evenXiao/UOOC-Auto/v3.0.1/dist/uooc-helper-inline.user.js) | 无法访问 jsDelivr 时选用；已内置 html2canvas，离线可用，课程和 AI 请求仍需联网。 |
 
 1. 在电脑上的 Chrome 或 Edge 安装 [Tampermonkey](https://www.tampermonkey.net/)，并允许用户脚本运行。
 2. 点击上方选定的安装链接，在油猴中确认安装。脚本名称为「UOOC 自动播放助手（本地版）」。
@@ -59,7 +59,7 @@
 <details>
 <summary>点击安装链接后浏览器只下载了文件怎么办？</summary>
 
-也可以从 [Release 页面](https://github.com/ZevenXiao/UOOC-Auto/releases/tag/v3.0.1) 下载对应的 `.user.js` 文件。用文本编辑器打开脚本，复制全文，在油猴中新建脚本，替换编辑器里的默认内容并保存，然后刷新课程页。
+也可以从 [Release 页面](https://github.com/7evenXiao/UOOC-Auto/releases/tag/v3.0.1) 下载对应的 `.user.js` 文件。用文本编辑器打开脚本，复制全文，在油猴中新建脚本，替换编辑器里的默认内容并保存，然后刷新课程页。
 
 </details>
 
@@ -197,7 +197,7 @@ AI 默认关闭，请只在课程允许的练习中使用。**模型可能答错
 
 ## 🛠️ 反馈与开发
 
-遇到问题时请 [提交 Issue](https://github.com/ZevenXiao/UOOC-Auto/issues/new)，并写明浏览器和脚本版本、当前模式、操作步骤和面板提示。题图问题可在「运行日志」中点击「导出结构诊断」，查看 `images` 里的读取方式、失败原因和截图结果；文件可能包含题干、选项、路径和日志，请只分享必要片段，遮住身份信息、密钥和带令牌的网址。
+遇到问题时请 [提交 Issue](https://github.com/7evenXiao/UOOC-Auto/issues/new)，并写明浏览器和脚本版本、当前模式、操作步骤和面板提示。题图问题可在「运行日志」中点击「导出结构诊断」，查看 `images` 里的读取方式、失败原因和截图结果；文件可能包含题干、选项、路径和日志，请只分享必要片段，遮住身份信息、密钥和带令牌的网址。
 
 - [脚本源码](./uooc-helper.user.js)
 - [测试方法](./test/README.md)
@@ -215,7 +215,7 @@ npm run build:inline
 
 当前版本已通过 **285 项**本地自动测试，覆盖播放、章节切换、题目解析、图片绑定、图片获取与截图兜底、答案填写和双版本构建。测试使用模拟数据，不代表真实课程的答题正确率。
 
-**UOOC Playback Helper Contributors** · [@ZevenXiao](https://github.com/ZevenXiao) 和 [@Thouface-byte](https://github.com/Thouface-byte) 共同开发。非官方项目，项目自身暂未添加开源许可证；内联版中的 [html2canvas 遵循 MIT 许可](./dist/html2canvas-LICENSE.txt)。
+**UOOC Playback Helper Contributors** · [@7evenXiao](https://github.com/7evenXiao) 和 [@Thouface-byte](https://github.com/Thouface-byte) 共同开发。非官方项目，项目自身暂未添加开源许可证；内联版中的 [html2canvas 遵循 MIT 许可](./dist/html2canvas-LICENSE.txt)。
 
 ## ⚠️ 使用须知与免责声明
 

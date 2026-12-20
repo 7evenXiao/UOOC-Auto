@@ -28,7 +28,7 @@
 
 ## 首次公开发布前的开发记录
 
-以下摘自 [@ZevenXiao](https://github.com/ZevenXiao) 和 [@Thouface-byte](https://github.com/Thouface-byte) 共同开发期间的项目记录。版本号对应当时的功能变更。
+以下摘自 [@7evenXiao](https://github.com/7evenXiao) 和 [@Thouface-byte](https://github.com/Thouface-byte) 共同开发期间的项目记录。版本号对应当时的功能变更。
 
 ### 2.7.3 模型输出截断与漏题处理
 
