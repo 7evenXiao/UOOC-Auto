@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UOOC 自动播放助手（本地版）
 // @namespace    local.uooc.playback
-// @version      2.9.2
+// @version      3.0.1
 // @description  常规、视频、测试三种模式，支持集中补图、刷新恢复和标签页状态提示
 // @match        *://uooc.net.cn/*
 // @match        *://*.uooc.net.cn/*
@@ -13,7 +13,9 @@
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_deleteValue
+// @require      https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js
 // @connect      api.deepseek.com
+// @connect      *
 // @noframes
 // @run-at       document-idle
 // ==/UserScript==
@@ -1343,6 +1345,20 @@
         return '第' + (i + 1) + '题\n' + text;
       }).join('\n\n');
     }
+    const referencePreviousPattern = /(?:同上图|如上图|见上图|由上图|根据上图|参考上图|前图|上图|同一(?:电路|图)|上一(?:题|问)的?图|电路及参数同上)/;
+    function linkReferencedQuestions(questions) {
+      let previousWithImage = null;
+      return questions.map((question) => {
+        if (!question || question.error) return question;
+        const hasOwnImage = !!(question.needsImage || question.sharedContext?.needsImage);
+        let linked = question;
+        if (!hasOwnImage && previousWithImage && referencePreviousPattern.test(question.text || '')) {
+          linked = { ...question, referencePrevious: true, referenceFingerprint: previousWithImage.fingerprint };
+        }
+        if (hasOwnImage) previousWithImage = linked;
+        return linked;
+      });
+    }
     function paper({ allowImages = imageMode() } = {}) {
       const pages = documents();
       const candidates = pages.flatMap((document) => Array.from(document.querySelectorAll('.testPaperShow')).filter(visible));
@@ -1386,7 +1402,8 @@
         });
         const invalid = questions.find((q) => q.error);
         if (invalid) return { root, document, error: invalid.error, fallbackText: readableQuestions(boxes), viewIdentity: questionIdentity(root) };
-        return { root, document, questions, viewIdentity: questionIdentity(root), fingerprint: JSON.stringify(questions.map((q) => q.fingerprint)), submitted: false, passed: false };
+        const linkedQuestions = linkReferencedQuestions(questions);
+        return { root, document, questions: linkedQuestions, viewIdentity: questionIdentity(root), fingerprint: JSON.stringify(linkedQuestions.map((q) => q.fingerprint)), submitted: false, passed: false };
       }
       if (activeTask()?.type === 'test') {
         const resultPage = pages.find(paperPassDialog);
@@ -2293,6 +2310,382 @@
     }
   }
 
+  function detectImageMime(input) {
+    let bytes = null;
+    if (input instanceof Uint8Array) bytes = input;
+    else if (input instanceof ArrayBuffer || Object.prototype.toString.call(input) === '[object ArrayBuffer]') bytes = new Uint8Array(input);
+    else if (ArrayBuffer.isView(input)) bytes = new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+    if (!bytes || !bytes.length) return '';
+    const starts = (signature, offset = 0) => signature.every((value, index) => bytes[offset + index] === value);
+    if (starts([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+    if (starts([0xff, 0xd8, 0xff])) return 'image/jpeg';
+    if (bytes.length >= 6) {
+      const head = String.fromCharCode(...bytes.subarray(0, 6));
+      if (head === 'GIF87a' || head === 'GIF89a') return 'image/gif';
+    }
+    if (bytes.length >= 12 && String.fromCharCode(...bytes.subarray(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.subarray(8, 12)) === 'WEBP') return 'image/webp';
+    return '';
+  }
+  function bytesToBase64(bytes) {
+    const view = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (typeof Buffer !== 'undefined') return Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString('base64');
+    let binary = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < view.length; i += chunk) binary += String.fromCharCode(...view.subarray(i, i + chunk));
+    return btoa(binary);
+  }
+  async function imageBytesFrom(value) {
+    if (!value) return null;
+    if (value instanceof ArrayBuffer || Object.prototype.toString.call(value) === '[object ArrayBuffer]') return new Uint8Array(value);
+    if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (typeof value.arrayBuffer === 'function') return new Uint8Array(await value.arrayBuffer());
+    if (value.body && typeof value.body.arrayBuffer === 'function') return new Uint8Array(await value.body.arrayBuffer());
+    if (typeof value === 'string') {
+      const bytes = new Uint8Array(value.length);
+      for (let i = 0; i < value.length; i++) bytes[i] = value.charCodeAt(i) & 255;
+      return bytes;
+    }
+    return null;
+  }
+  function imageUrlForLog(url) {
+    const plain = String(url || '').split(/[?#]/)[0];
+    return plain.length > 180 ? plain.slice(0, 177) + '...' : plain;
+  }
+  function createImageAcquirer({ fetchImpl = null, gmRequest = null, blobReader = null, maxBytes = 8 * 1024 * 1024, fetchTimeoutMs = 10000, gmTimeoutMs = 20000, maxCache = 48, failureTtlMs = 15000, onEvent = null } = {}) {
+    const cache = new Map(), stats = new Map(), events = [], failed = new Map();
+    const emit = (event) => {
+      events.push(event);
+      if (events.length > 100) events.shift();
+      try { if (typeof onEvent === 'function') onEvent(event); } catch { /* 日志回调不影响图片获取 */ }
+    };
+    const record = (url, info) => {
+      const entry = { url: imageUrlForLog(url), ...info };
+      const key = entry.url;
+      stats.set(key, entry);
+      if (stats.size > 100) stats.delete(stats.keys().next().value);
+      emit(entry);
+    };
+    const remember = (key, dataUrl) => {
+      if (cache.has(key)) cache.delete(key);
+      cache.set(key, dataUrl);
+      while (cache.size > maxCache) cache.delete(cache.keys().next().value);
+    };
+    const abortError = () => Object.assign(new Error('图片读取已取消'), { name: 'AbortError' });
+    const timeoutError = () => Object.assign(new Error('图片读取超时'), { name: 'TimeoutError' });
+    function fetchBytes(url, signal) {
+      if (typeof fetchImpl !== 'function') return Promise.reject(new Error('页面读取不可用'));
+      return new Promise((resolve, reject) => {
+        let settled = false, timer = null;
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const onAbort = () => { try { controller?.abort(); } catch { /* 忽略 */ } };
+        const finish = (error, value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          signal?.removeEventListener?.('abort', onAbort);
+          if (error) reject(error); else resolve(value);
+        };
+        if (signal?.aborted) return finish(abortError());
+        signal?.addEventListener?.('abort', onAbort, { once: true });
+        timer = setTimeout(() => { try { controller?.abort(); } catch { /* 忽略 */ } finish(timeoutError()); }, fetchTimeoutMs);
+        Promise.resolve().then(() => fetchImpl(url, { method: 'GET', credentials: 'same-origin', signal: controller?.signal })).then(async (response) => {
+          if (!response || response.ok === false || (Number(response.status) && (response.status < 200 || response.status >= 300))) throw new Error('图片下载失败' + (response?.status ? ' HTTP ' + response.status : ''));
+          if (typeof response.arrayBuffer === 'function') return new Uint8Array(await response.arrayBuffer());
+          if (response.body && typeof response.body.arrayBuffer === 'function') return new Uint8Array(await response.body.arrayBuffer());
+          // 兼容只有 blob() 的环境（以及测试替身）；真实浏览器优先走 arrayBuffer 做魔数校验。
+          if (typeof response.blob === 'function' && typeof blobReader === 'function') return { dataUrl: await blobReader(await response.blob()) };
+          return imageBytesFrom(response);
+        }).then((value) => finish(null, value), (error) => finish(signal?.aborted ? abortError() : error));
+      });
+    }
+    function gmBytes(url, signal) {
+      if (typeof gmRequest !== 'function') return Promise.reject(new Error('油猴跨域读取不可用'));
+      return new Promise((resolve, reject) => {
+        let settled = false, handle = null, timer = null;
+        const abort = () => { try { handle?.abort?.(); } catch { /* 忽略 */ } finish(abortError()); };
+        const finish = (error, value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          signal?.removeEventListener?.('abort', abort);
+          if (error) reject(error); else resolve(value);
+        };
+        if (signal?.aborted) return finish(abortError());
+        signal?.addEventListener?.('abort', abort, { once: true });
+        timer = setTimeout(() => { try { handle?.abort?.(); } catch { /* 忽略 */ } finish(timeoutError()); }, gmTimeoutMs);
+        try {
+          handle = gmRequest({
+            method: 'GET', url, responseType: 'arraybuffer', timeout: gmTimeoutMs,
+            onload: (response) => {
+              if (!response || (Number(response.status) && (response.status < 200 || response.status >= 300))) return finish(new Error('图片下载失败' + (response?.status ? ' HTTP ' + response.status : '')));
+              Promise.resolve(imageBytesFrom(response.response ?? response.responseText)).then((value) => finish(null, value), (error) => finish(error));
+            },
+            onerror: () => finish(new Error('跨域图片请求失败')),
+            ontimeout: () => finish(timeoutError()),
+            onabort: () => finish(abortError())
+          });
+          if (!settled && (!handle || typeof handle !== 'object')) finish(new Error('跨域请求未启动'));
+        } catch (error) { finish(error); }
+      });
+    }
+    async function acquire(url, signal) {
+      if (signal?.aborted) throw abortError();
+      const key = String(url || '').trim();
+      if (!key) throw new Error('缺少图片地址');
+      if (/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(key)) return key;
+      if (cache.has(key)) {
+        const value = cache.get(key);
+        record(key, { ok: true, method: 'cache' });
+        return value;
+      }
+      const previousFailure = failed.get(key);
+      if (previousFailure && Date.now() - previousFailure.at < failureTtlMs) throw new Error(previousFailure.message);
+      const failures = [];
+      const accept = (value, method) => {
+        let dataUrl = '';
+        if (value && typeof value === 'object' && typeof value.dataUrl === 'string') {
+          dataUrl = value.dataUrl;
+          if (!/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(dataUrl)) throw new Error('返回内容不是支持的图片');
+          const comma = dataUrl.indexOf(',');
+          const estimated = Math.floor((dataUrl.length - comma - 1) * 3 / 4);
+          if (estimated > maxBytes) throw new Error('图片超过8MB');
+        } else {
+          const bytes = value;
+          if (!bytes || !bytes.length) throw new Error('图片内容为空');
+          if (bytes.length > maxBytes) throw new Error('图片超过8MB');
+          const mime = detectImageMime(bytes);
+          if (!mime) throw new Error('返回内容不是支持的图片');
+          dataUrl = 'data:' + mime + ';base64,' + bytesToBase64(bytes);
+        }
+        remember(key, dataUrl);
+        failed.delete(key);
+        record(key, { ok: true, method });
+        return dataUrl;
+      };
+      if (typeof fetchImpl === 'function') {
+        try { return accept(await fetchBytes(key, signal), 'fetch'); }
+        catch (error) {
+          if (signal?.aborted || error?.name === 'AbortError') throw abortError();
+          failures.push(error?.message || '页面读取失败');
+        }
+      }
+      if (typeof gmRequest === 'function') {
+        try { return accept(await gmBytes(key, signal), 'gm'); }
+        catch (error) {
+          if (signal?.aborted || error?.name === 'AbortError') throw abortError();
+          failures.push(error?.message || '跨域读取失败');
+        }
+      }
+      const error = new Error(failures.length ? failures.join('；') : '无法读取图片');
+      failed.set(key, { message: error.message, at: Date.now() });
+      if (failed.size > 100) failed.delete(failed.keys().next().value);
+      record(key, { ok: false, method: 'none', error: error.message });
+      throw error;
+    }
+    return {
+      acquire,
+      peek: (url) => cache.get(String(url || '').trim()) || null,
+      clear: () => { cache.clear(); stats.clear(); events.length = 0; failed.clear(); },
+      diagnostics: () => ({ cacheSize: cache.size, entries: [...stats.values()].slice(-30) })
+    };
+  }
+
+  function captureElementVisible(el) {
+    if (!el || !el.isConnected) return false;
+    const view = el.ownerDocument?.defaultView;
+    if (!view || view.closed) return false;
+    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+      const style = view.getComputedStyle(node);
+      if (node.hidden || node.getAttribute('aria-hidden') === 'true' || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse' || style.opacity === '0') return false;
+    }
+    return true;
+  }
+  function captureTargetFor(question, part) {
+    if (!question) return null;
+    if (part === 'shared') return question.sharedContext?.root || null;
+    if (part === 'local') return question.root || null;
+    const root = question.root;
+    if (!root) return null;
+    if (question.paperQuestion) return root;
+    return root.querySelector?.('.smallTest-view, .small-test-view') || root;
+  }
+  function captureCanvasBlank(canvas) {
+    if (!canvas || typeof canvas.getContext !== 'function') return false;
+    let context = null;
+    try { context = canvas.getContext('2d'); } catch { return false; }
+    if (!context || typeof context.getImageData !== 'function') return false;
+    try {
+      const width = canvas.width, height = canvas.height;
+      if (!width || !height) return true;
+      const stepX = Math.max(1, Math.floor(width / 36)), stepY = Math.max(1, Math.floor(height / 36));
+      for (let y = Math.floor(stepY / 2); y < height; y += stepY) {
+        for (let x = Math.floor(stepX / 2); x < width; x += stepX) {
+          const pixel = context.getImageData(x, y, 1, 1).data;
+          if (pixel[3] > 8 && (pixel[0] < 245 || pixel[1] < 245 || pixel[2] < 245)) return false;
+        }
+      }
+      return true;
+    } catch { return false; }
+  }
+  function awaitCaptureWithTimeout(promise, timeoutMs, signal) {
+    return new Promise((resolve, reject) => {
+      let settled = false, timer = null;
+      const onAbort = () => finish(Object.assign(new Error('截图已取消'), { name: 'AbortError' }));
+      const finish = (error, value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        signal?.removeEventListener?.('abort', onAbort);
+        if (error) reject(error); else resolve(value);
+      };
+      if (signal?.aborted) return finish(Object.assign(new Error('截图已取消'), { name: 'AbortError' }));
+      signal?.addEventListener?.('abort', onAbort, { once: true });
+      timer = setTimeout(() => finish(Object.assign(new Error('页面截图超时'), { name: 'TimeoutError' })), timeoutMs);
+      Promise.resolve(promise).then((value) => finish(null, value), (error) => finish(error));
+    });
+  }
+  function captureImageLimit(maxBytes) {
+    return Math.floor(maxBytes * 1.37);
+  }
+  function shrinkCaptureDataUrl(canvas, dataUrl, maxBytes, ownerDocument) {
+    const limit = captureImageLimit(maxBytes);
+    if (dataUrl.length <= limit) return dataUrl;
+    try { dataUrl = canvas.toDataURL('image/jpeg', 0.72); } catch { /* 保持原数据 */ }
+    if (dataUrl.length <= limit) return dataUrl;
+    try {
+      const ratio = Math.max(0.2, Math.min(0.8, Math.sqrt(limit / dataUrl.length)));
+      const output = ownerDocument.createElement('canvas');
+      output.width = Math.max(1, Math.round(canvas.width * ratio));
+      output.height = Math.max(1, Math.round(canvas.height * ratio));
+      const context = output.getContext('2d');
+      if (!context || typeof context.drawImage !== 'function') return null;
+      if ('fillStyle' in context) context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, output.width, output.height);
+      context.drawImage(canvas, 0, 0, output.width, output.height);
+      dataUrl = output.toDataURL('image/jpeg', 0.8);
+    } catch { return null; }
+    return dataUrl.length <= limit ? dataUrl : null;
+  }
+  async function captureQuestionImage(question, { part, html2canvas: renderer, readImage, signal, timeoutMs = 15000, maxBytes = 8 * 1024 * 1024, maxWidth = 2400, maxHeight = 5000 } = {}) {
+    if (typeof renderer !== 'function') return { ok: false, reason: 'missing-html2canvas' };
+    if (typeof readImage !== 'function') return { ok: false, reason: 'missing-image-reader' };
+    const target = captureTargetFor(question, part);
+    if (!target || !target.isConnected || !captureElementVisible(target)) return { ok: false, reason: 'target-unavailable' };
+    if (signal?.aborted) return { ok: false, reason: 'aborted' };
+    const ignored = (el) => {
+      if (!el || typeof el.matches !== 'function') return false;
+      if (el.id === 'uooc-local-helper' || el.closest?.('#uooc-local-helper')) return true;
+      if (el.closest?.('.ti-alist, .ti-a')) return false;
+      return el.matches('button, input[type="button"], input[type="submit"], .mpopup-bottom, .answer-tip, .correct-answer, .quiz-feedback');
+    };
+    const replacements = new Map();
+    const rememberReplacement = (el, raw, dataUrl) => {
+      if (raw) replacements.set(raw, dataUrl);
+      try { if (el.src) replacements.set(el.src, dataUrl); } catch { /* 忽略 */ }
+    };
+    for (const img of Array.from(target.querySelectorAll('img')).filter(captureElementVisible)) {
+      if (ignored(img)) continue;
+      const raw = img.getAttribute('src') || '';
+      const lazy = img.getAttribute('data-src') || img.getAttribute('data-original') || '';
+      const url = img.currentSrc || (raw ? img.src : '') || lazy;
+      if (!url) return { ok: false, reason: 'image-unavailable' };
+      if (/^data:image\/(?:png|jpeg|gif|webp);base64,/i.test(url)) { rememberReplacement(img, raw || url, url); continue; }
+      try {
+        const dataUrl = await readImage(url, signal);
+        if (!dataUrl) throw new Error('空图片');
+        rememberReplacement(img, raw, dataUrl);
+        if (lazy && lazy !== raw) replacements.set(lazy, dataUrl);
+      } catch {
+        return { ok: false, reason: signal?.aborted ? 'aborted' : 'image-unavailable' };
+      }
+    }
+    for (const image of Array.from(target.querySelectorAll('image'))) {
+      const href = image.getAttribute('href') || image.getAttributeNS?.('http://www.w3.org/1999/xlink', 'href') || '';
+      if (!href || /^data:image\//i.test(href) || href.startsWith('#')) continue;
+      try {
+        const dataUrl = await readImage(href, signal);
+        if (!dataUrl) throw new Error('空图片');
+        replacements.set(href, dataUrl);
+        if (image.href?.baseVal) replacements.set(image.href.baseVal, dataUrl);
+      } catch {
+        return { ok: false, reason: signal?.aborted ? 'aborted' : 'image-unavailable' };
+      }
+    }
+    for (const canvas of Array.from(target.querySelectorAll('canvas')).filter(captureElementVisible)) {
+      if (typeof canvas.toDataURL !== 'function') continue;
+      try { canvas.toDataURL(); }
+      catch { return { ok: false, reason: 'canvas-tainted' }; }
+    }
+    let cloneFailed = false;
+    const config = {
+      backgroundColor: '#ffffff',
+      scale: Math.min(2, Math.max(1, Number(target.ownerDocument?.defaultView?.devicePixelRatio) || 1)),
+      logging: false, useCORS: false, allowTaint: false,
+      ignoreElements: ignored,
+      onclone: (clonedDocument, clonedElement) => {
+        const cloneRoot = clonedElement || (target.id ? clonedDocument.getElementById(target.id) : null) || clonedDocument.body;
+        if (!cloneRoot) return;
+        for (const img of Array.from(cloneRoot.querySelectorAll('img'))) {
+          const raw = img.getAttribute('src') || '';
+          let absolute = raw;
+          try { absolute = img.src || raw; } catch { /* 忽略 */ }
+          const resolved = replacements.get(raw) || replacements.get(absolute);
+          if (resolved) {
+            img.setAttribute('src', resolved);
+            img.removeAttribute('srcset');
+            img.removeAttribute('loading');
+          } else if (raw && !/^data:image\//i.test(raw)) {
+            cloneFailed = true;
+          }
+        }
+        for (const image of Array.from(cloneRoot.querySelectorAll('image'))) {
+          const href = image.getAttribute('href') || image.getAttributeNS?.('http://www.w3.org/1999/xlink', 'href') || '';
+          const resolved = replacements.get(href);
+          if (resolved) {
+            image.setAttribute('href', resolved);
+            image.setAttributeNS?.('http://www.w3.org/1999/xlink', 'xlink:href', resolved);
+          } else if (href && !/^data:image\//i.test(href) && !href.startsWith('#')) cloneFailed = true;
+        }
+        for (const el of [cloneRoot, ...Array.from(cloneRoot.querySelectorAll('*'))]) {
+          if (ignored(el)) continue;
+          try {
+            const style = clonedDocument.defaultView?.getComputedStyle?.(el);
+            if (!style) continue;
+            const overflow = `${style.overflowY || ''} ${style.overflowX || ''} ${style.overflow || ''}`;
+            const clipped = /(?:auto|scroll|hidden|clip)/.test(overflow) || (style.maxHeight && style.maxHeight !== 'none');
+            if (clipped && (el.scrollHeight > el.clientHeight + 2 || /(?:auto|scroll)/.test(overflow))) {
+              el.style.overflow = 'visible';
+              el.style.overflowX = 'visible';
+              el.style.overflowY = 'visible';
+              el.style.maxHeight = 'none';
+              el.style.height = 'auto';
+            }
+          } catch { /* 忽略无法读取样式的节点 */ }
+        }
+      }
+    };
+    let canvas = null;
+    try {
+      canvas = await awaitCaptureWithTimeout(Promise.resolve().then(() => renderer(target, config)), timeoutMs, signal);
+    } catch (error) {
+      if (signal?.aborted || error?.name === 'AbortError') return { ok: false, reason: 'aborted' };
+      if (error?.name === 'TimeoutError') return { ok: false, reason: 'timeout' };
+      return { ok: false, reason: cloneFailed ? 'image-unavailable' : 'capture-failed' };
+    }
+    if (signal?.aborted) return { ok: false, reason: 'aborted' };
+    if (cloneFailed) return { ok: false, reason: 'image-unavailable' };
+    if (!canvas || !canvas.width || !canvas.height) return { ok: false, reason: 'empty-canvas' };
+    if (canvas.width > maxWidth * 2 || canvas.height > maxHeight * 2) return { ok: false, reason: 'too-large' };
+    if (captureCanvasBlank(canvas)) return { ok: false, reason: 'blank' };
+    let dataUrl = '';
+    try { dataUrl = canvas.toDataURL('image/jpeg', 0.9); }
+    catch { return { ok: false, reason: 'encode-failed' }; }
+    if (!/^data:image\/(?:png|jpeg|webp);base64,/i.test(dataUrl)) return { ok: false, reason: 'encode-failed' };
+    const shrunk = shrinkCaptureDataUrl(canvas, dataUrl, maxBytes, target.ownerDocument);
+    if (!shrunk) return { ok: false, reason: 'too-large' };
+    return { ok: true, dataUrl: shrunk, width: canvas.width, height: canvas.height, method: 'screenshot' };
+  }
+
   async function prepareVisualQuestion(question, { mode, manualImage, sharedImage, contextImages = [], imageNodes, readImage }, signal) {
     if (mode !== 'image') return question;
     async function readPart(part, uploaded, isShared = false) {
@@ -2918,7 +3311,7 @@
   }
 
   if (typeof document === 'undefined' && typeof module === 'object' && module.exports) {
-    module.exports = { createController, createStudyProgress, createBackgroundPlayback, createDOMAdapter, gmTransport, askDeepSeek, createQuizSolver, createPaperSolver, paperToText, waitForVerification, prepareVisualQuestion };
+    module.exports = { createController, createStudyProgress, createBackgroundPlayback, createDOMAdapter, gmTransport, askDeepSeek, createQuizSolver, createPaperSolver, paperToText, waitForVerification, prepareVisualQuestion, detectImageMime, createImageAcquirer, captureQuestionImage };
     return;
   }
   if (typeof window === 'undefined' || typeof document === 'undefined' || window.top !== window.self) return;
@@ -2935,7 +3328,7 @@
     catch (error) {
       const message = document.createElement('div');
       message.style.cssText = 'max-width:310px;padding:12px;color:#fff;background:#172233;border-radius:8px;overflow-wrap:anywhere';
-      message.textContent = 'UOOC 助手 v2.9.2 初始化失败：' + (error?.message || String(error));
+      message.textContent = 'UOOC 助手 v3.0.1 初始化失败：' + (error?.message || String(error));
       (host.shadowRoot || host).replaceChildren(message);
       console.error('[UOOC 助手] 初始化失败', error);
     }
@@ -2953,7 +3346,7 @@
     } catch { /* 损坏的设置恢复默认 */ }
     const aiStorageKey = 'uooc-local-deepseek-v1';
     const keyStorageKey = 'uooc-local-deepseek-key';
-    let aiSettings = { enabled: false, autoFill: true, autoSubmitText: true, autoSubmitImage: false, autoVerify: true, reasoning: true, model: 'deepseek-flash' };
+    let aiSettings = { enabled: false, autoFill: true, autoSubmitText: true, autoSubmitImage: false, autoVerify: true, autoCapture: true, reasoning: true, model: 'deepseek-flash' };
     let apiKey = '';
     try {
       if (typeof GM_getValue === 'function') {
@@ -2964,6 +3357,7 @@
           autoSubmitText: stored.autoSubmitText ?? (stored.autoSubmit !== false),
           autoSubmitImage: stored.autoSubmitImage ?? (stored.autoSubmit !== false && stored.imageAutoSubmit === true),
           autoVerify: stored.autoVerify !== false,
+          autoCapture: stored.autoCapture !== false,
           reasoning: stored.reasoning !== false,
           model: typeof stored.model === 'string' && stored.model.trim() ? stored.model : 'deepseek-flash'
         };
@@ -3048,7 +3442,7 @@
       </style>
       <section aria-label="UOOC 自动播放助手">
         <span id="size-grip" title="拖动调整面板大小"></span>
-        <header>UOOC 助手 v2.9.2
+        <header>UOOC 助手 v3.0.1
           <select id="study-mode" aria-label="学习模式" title="常规按目录顺序，视频暂存测验，测试先作答再集中补图">
             <option value="normal">常规模式</option><option value="video">视频模式</option><option value="test">测试模式</option>
           </select><button id="collapse" aria-expanded="true" aria-label="收起面板">−</button></header>
@@ -3106,6 +3500,7 @@
             <label><input id="ai-enabled" type="checkbox">启用弹题与测验自动答题</label><br>
             <label><input id="ai-reasoning" type="checkbox">选择、判断和填空题启用深度思考</label><br>
             <label><input id="ai-auto-verify" type="checkbox">自动完成阿里云验证（失败时转人工）</label><br>
+            <label><input id="ai-auto-capture" type="checkbox">自动获取/生成题图（失败时手动补图）</label><br>
             <label>模型名称<input id="ai-model" type="text" maxlength="100" spellcheck="false" style="width:100%"></label>
             <label>DeepSeek API Key<input id="ai-key" type="password" autocomplete="off" placeholder="输入密钥后保存" spellcheck="false"></label>
             <div class="row"><button id="ai-save">保存</button><button id="ai-test">测试连接</button><button id="ai-clear">清除 Key</button></div>
@@ -3285,15 +3680,74 @@
         reader.readAsDataURL(blob);
       });
     }
+    const imageNoted = new Set();
+    const captureHistory = [];
+    const imageAcquirer = createImageAcquirer({
+      fetchImpl: typeof fetch === 'function' ? (url, options) => fetch(url, options) : null,
+      gmRequest: typeof GM_xmlhttpRequest === 'function' ? GM_xmlhttpRequest : null,
+      blobReader: blobToDataURL,
+      onEvent: (event) => {
+        if (event.ok && event.method === 'gm' && !imageNoted.has('gm:' + event.url)) {
+          imageNoted.add('gm:' + event.url);
+          report('已通过油猴跨域读取题图：' + event.url);
+        }
+      }
+    });
+    function captureReasonText(reason) {
+      const labels = {
+        'missing-html2canvas': '截图组件未加载', 'missing-image-reader': '缺少图片读取器', 'image-unavailable': '仍有题图无法读取',
+        'canvas-tainted': 'Canvas 含跨域内容', 'timeout': '页面截图超时', 'blank': '截图为空白', 'too-large': '截图过大',
+        'target-unavailable': '题目区域不可见', 'encode-failed': '截图编码失败', 'empty-canvas': '截图为空',
+        'capture-failed': '页面截图失败', 'aborted': '截图已取消'
+      };
+      return labels[reason] || reason || '未知原因';
+    }
     async function readPageImage(url, signal) {
       try {
-        const result = await fetch(url, { credentials: 'same-origin', signal });
-        if (!result.ok) throw new Error('图片下载失败');
-        return await blobToDataURL(await result.blob());
+        return await imageAcquirer.acquire(url, signal);
       } catch (error) {
         if (signal?.aborted) throw error;
+        const key = imageUrlForLog(url);
+        if (!imageNoted.has('fail:' + key)) {
+          imageNoted.add('fail:' + key);
+          report('网页题图读取失败：' + key + '（' + (error?.message || '无法读取') + '），尝试自动生成题图或等待人工补图');
+        }
         throw new MissingQuestionImageError();
       }
+    }
+    function resolveCaptureRenderer() {
+      try { if (typeof html2canvas === 'function') return html2canvas; } catch { /* 继续检查 window */ }
+      try { if (typeof globalThis !== 'undefined' && typeof globalThis.html2canvas === 'function') return globalThis.html2canvas; } catch { /* 继续检查 window */ }
+      try { if (typeof window !== 'undefined' && typeof window.html2canvas === 'function') return window.html2canvas; } catch { /* 未加载 */ }
+      return null;
+    }
+    async function autoCaptureFor(question, part, signal) {
+      const renderer = resolveCaptureRenderer();
+      if (!renderer) {
+        if (!imageNoted.has('no-html2canvas')) {
+          imageNoted.add('no-html2canvas');
+          report('自动截图组件未加载，无法自动生成题图，已等待人工补图');
+        }
+        return null;
+      }
+      const result = await captureQuestionImage(question, {
+        part, html2canvas: renderer, readImage: (url, sig) => imageAcquirer.acquire(url, sig), signal
+      });
+      const capturePart = part || 'local';
+      const entry = { time: Date.now(), part: capturePart, ok: !!result.ok, reason: result.reason || '', width: result.width || 0, height: result.height || 0 };
+      captureHistory.push(entry);
+      if (captureHistory.length > 20) captureHistory.shift();
+      if (result.reason === 'aborted' || signal?.aborted) throw new Error('图片读取已取消');
+      if (!result.ok) {
+        const noteKey = 'capture:' + capturePart + ':' + (question.fingerprint || '') + ':' + result.reason;
+        if (!imageNoted.has(noteKey)) {
+          imageNoted.add(noteKey);
+          report('自动生成题图未完成：' + captureReasonText(result.reason) + '，已转为等待人工补图');
+        }
+        return null;
+      }
+      report('已自动生成题目截图（' + result.width + '×' + result.height + '）');
+      return result.dataUrl;
     }
     let missingImageTarget = null;
     let imageWait = null;
@@ -3384,22 +3838,98 @@
       $('image-recovery').hidden = !target;
       $('image-recovery-hint').textContent = hint;
     }
+    async function imagesForQuestionPart(owner, part, signal) {
+      const partData = part === 'shared' ? owner?.sharedContext : owner;
+      if (!partData || !partData.needsImage) return [];
+      const nodes = adapter.imageNodes(partData);
+      if (!partData.needsScreenshot && nodes.length) {
+        if (nodes.length > 8) return null;
+        const images = [];
+        for (const node of nodes) {
+          const url = node.currentSrc || node.src;
+          if (!url) return null;
+          try { images.push(await readPageImage(url, signal)); }
+          catch (error) {
+            if (signal?.aborted) throw error;
+            return null;
+          }
+        }
+        return images;
+      }
+      if (aiSettings.autoCapture === false) return null;
+      const captured = await autoCaptureFor(owner, part, signal);
+      return captured ? [captured] : null;
+    }
+    async function referenceImagesFor(question, signal) {
+      if (!question?.referencePrevious) return [];
+      const structure = readStructure();
+      const index = structure.questions.findIndex((item) => sameQuestionBinding(question, item));
+      if (index <= 0) return [];
+      const prior = structure.questions.slice(0, index).reverse().find((item) =>
+        !item.error && (item.needsImage || item.sharedContext?.needsImage));
+      if (!prior) return [];
+      const images = [];
+      for (const part of ['shared', 'local']) {
+        if (!(part === 'shared' ? prior.sharedContext?.needsImage : prior.needsImage)) continue;
+        const partImages = await imagesForQuestionPart(prior, part, signal);
+        if (!partImages) return [];
+        images.push(...partImages);
+        if (images.length > 8) return [];
+      }
+      return images;
+    }
     const prepareQuestion = async (question, signal, part) => {
       const manualImage = manualImages.get(question.root);
       const withImages = settings.inputMode === 'image' || progress.state.batch;
       const common = withImages && sharedImages.size ? sharedForQuestion(readStructure(), question) : [];
       const sharedImage = common.find((entry) => entry.target.key.startsWith('group:'));
-      const contextImages = common.filter((entry) => entry !== sharedImage).flatMap((entry) => entry.images);
+      let contextImages = common.filter((entry) => entry !== sharedImage).flatMap((entry) => entry.images);
+      if (withImages && question.referencePrevious && !manualImage && !common.length) {
+        const referenced = await referenceImagesFor(question, signal);
+        if (referenced.length) {
+          contextImages = [...contextImages, ...referenced];
+          report('当前题引用了上一题题图，复用 ' + referenced.length + ' 张图片作为上下文');
+        } else {
+          report('当前题引用了上一题题图，但上一题题图暂不可用，将继续按文字题处理');
+        }
+      }
       if (settings.inputMode === 'image') {
-        report('准备图片识别：' + (manualImage || common.length ? '使用已绑定的截图' : question.needsImage || question.sharedContext?.needsImage ? '读取题干图片…' : '当前题无未读取图片，使用网页文字'));
+        report('准备图片识别：' + (manualImage || common.length ? '使用已绑定的截图' : question.needsImage || question.sharedContext?.needsImage ? '读取题干图片…' : contextImages.length ? '使用上一题引用题图' : '当前题无未读取图片，使用网页文字'));
       }
       const source = part === 'shared' ? { ...question, needsImage: false } :
         part === 'local' ? { ...question, sharedContext: null } : question;
-      return prepareVisualQuestion(source, {
+      const options = {
         mode: withImages ? 'image' : 'text', manualImage, sharedImage, contextImages,
-        imageNodes: adapter.imageNodes, readImage: settings.inputMode === 'image' ? readPageImage :
-          async () => { throw new MissingQuestionImageError(); }
-      }, signal);
+        imageNodes: adapter.imageNodes,
+        readImage: withImages ? readPageImage : async () => { throw new MissingQuestionImageError(); }
+      };
+      try {
+        return await prepareVisualQuestion(source, options, signal);
+      } catch (error) {
+        if (!(error instanceof MissingQuestionImageError) || !withImages || aiSettings.autoCapture === false) throw error;
+        let lastError = error, autoShared = null, autoLocal = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (signal?.aborted) throw new Error('图片读取已取消');
+          const capturePart = part === 'shared' || part === 'local' ? part : (lastError.sharedPart ? 'shared' : 'local');
+          if ((capturePart === 'shared' && autoShared) || (capturePart === 'local' && autoLocal)) throw lastError;
+          const dataUrl = await autoCaptureFor(question, capturePart, signal);
+          if (!dataUrl) throw lastError;
+          if (capturePart === 'shared') {
+            const sharedPart = question.sharedContext;
+            if (!sharedPart?.root) throw lastError;
+            autoShared = { root: sharedPart.root, fingerprint: sharedPart.fingerprint, question: sharedPart, images: [dataUrl] };
+          } else {
+            autoLocal = { root: question.root, fingerprint: question.fingerprint, question, images: [dataUrl] };
+          }
+          try {
+            return await prepareVisualQuestion(source, { ...options, manualImage: autoLocal || manualImage, sharedImage: autoShared || sharedImage }, signal);
+          } catch (next) {
+            if (!(next instanceof MissingQuestionImageError)) throw next;
+            lastError = next;
+          }
+        }
+        throw lastError;
+      }
     };
     const submitSetting = () => settings.inputMode === 'image' || batchImage ? 'autoSubmitImage' : 'autoSubmitText';
     const effectiveConfig = () => ({ ...aiSettings, key: apiKey, autoSubmit: aiSettings.autoFill && aiSettings[submitSetting()] });
@@ -3474,6 +4004,7 @@
     $('ai-submit').disabled = !aiSettings.autoFill;
     $('ai-submit').checked = aiSettings[submitSetting()];
     $('ai-reasoning').checked = aiSettings.reasoning;
+    $('ai-auto-capture').checked = aiSettings.autoCapture;
     $('ai-auto-verify').checked = aiSettings.autoVerify;
     function syncModel() {
       $('ai-model').value = aiSettings.model;
@@ -3512,6 +4043,10 @@
           aiSettings.autoVerify = stored.autoVerify;
           $('ai-auto-verify').checked = stored.autoVerify;
         }
+        if (typeof stored?.autoCapture === 'boolean') {
+          aiSettings.autoCapture = stored.autoCapture;
+          $('ai-auto-capture').checked = stored.autoCapture;
+        }
         keyStatus();
       } catch {
         $('ai-status').textContent = '暂时无法读取油猴存储，请检查脚本权限。';
@@ -3523,7 +4058,7 @@
         if (typeof GM_setValue !== 'function') throw new Error('请通过油猴安装完整脚本以保存配置');
         const model = $('ai-model').value.trim();
         if (!model) throw new Error('请填写模型名称');
-        const config = { ...aiSettings, autoFill: $('ai-fill').checked, enabled: $('ai-enabled').checked, [submitSetting()]: $('ai-submit').checked, autoVerify: $('ai-auto-verify').checked, reasoning: $('ai-reasoning').checked, model };
+        const config = { ...aiSettings, autoFill: $('ai-fill').checked, enabled: $('ai-enabled').checked, [submitSetting()]: $('ai-submit').checked, autoVerify: $('ai-auto-verify').checked, autoCapture: $('ai-auto-capture').checked, reasoning: $('ai-reasoning').checked, model };
         const enteredKey = $('ai-key').value.trim();
         if (enteredKey) {
           GM_setValue(keyStorageKey, enteredKey);
@@ -3552,6 +4087,7 @@
     $('ai-enabled').onchange = saveAI;
     $('ai-submit').onchange = saveAI;
     $('ai-reasoning').onchange = saveAI;
+    $('ai-auto-capture').onchange = saveAI;
     $('ai-auto-verify').onchange = saveAI;
     let testAbort = null;
     $('ai-clear').onclick = () => {
@@ -4047,6 +4583,13 @@
       for (const [i, question] of structure.questions.entries()) {
         await addPageImages(question.sharedContext, '第' + question.groupNumber + '大题共用图');
         await addPageImages(question, questionLocation(question, i + 1));
+        if (question.referencePrevious && images.length < 8) {
+          const referenced = await referenceImagesFor(question, signal);
+          for (const url of referenced) {
+            if (images.length >= 8) break;
+            add(url, questionLocation(question, i + 1) + '（引用上一题题图）');
+          }
+        }
       }
       return { images, captions, missing: [...new Set(missing)] };
     }
@@ -4055,6 +4598,7 @@
         id: i + 1, location: questionLocation(q, i + 1), type: questionKind(q), text: q.text,
         group: q.groupNumber, subquestion: q.subquestionNumber,
         needsLocalImage: !!q.needsImage, needsSharedImage: !!q.sharedContext?.needsImage,
+        referencesPreviousImage: !!q.referencePrevious,
         options: q.options?.map((text, j) => ({ number: j + 1, text })),
         blanks: q.blanks?.map((blank) => ({ number: blank.number, choices: blank.choices?.map((option) => option.text) }))
       };
@@ -4317,7 +4861,7 @@
     };
     $('export').onclick = () => {
       const paper = adapter.paper();
-      const data = { version: '2.9.2', batch: progress.state.batch, mode: progress.state.mode, pendingCount: progress.state.pending.length, path: location.pathname, settings, aiSettings, running: controller.isRunning(), rows: adapter.rows(), sources: adapter.diagnostics(), paper: paper ? { count: paper.questions?.length, questions: paper.questions?.map((q) => ({ groupNumber: q.groupNumber, subquestionNumber: q.subquestionNumber, kind: q.kind, text: q.text, options: q.options, blanks: q.blanks })), submitted: paper.submitted, passed: paper.passed, error: paper.error } : null, logs };
+      const data = { version: '3.0.1', batch: progress.state.batch, mode: progress.state.mode, pendingCount: progress.state.pending.length, path: location.pathname, settings, aiSettings, running: controller.isRunning(), rows: adapter.rows(), sources: adapter.diagnostics(), images: { acquisitions: imageAcquirer.diagnostics(), captures: captureHistory.slice(-20), notes: [...imageNoted].slice(-30) }, paper: paper ? { count: paper.questions?.length, questions: paper.questions?.map((q) => ({ groupNumber: q.groupNumber, subquestionNumber: q.subquestionNumber, kind: q.kind, text: q.text, options: q.options, blanks: q.blanks })), submitted: paper.submitted, passed: paper.passed, error: paper.error } : null, logs };
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
       const a = document.createElement('a');
       a.href = url; a.download = 'uooc-diagnostics.json'; a.click();

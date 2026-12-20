@@ -1,8 +1,15 @@
 {
   "name": "uooc-playback-helper",
-  "version": "2.9.2",
+  "version": "3.0.1",
   "private": true,
   "description": "优课联盟浏览器播放助手",
-  "scripts": { "test": "node --test", "check": "node --check uooc-helper.user.js" },
-  "devDependencies": { "jsdom": "^26.1.0" }
+  "scripts": {
+    "test": "node --test",
+    "check": "node --check uooc-helper.user.js",
+    "build:inline": "node scripts/build-inline.cjs"
+  },
+  "devDependencies": {
+    "html2canvas": "1.4.1",
+    "jsdom": "^26.1.0"
+  }
 }
