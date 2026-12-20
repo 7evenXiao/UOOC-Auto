@@ -1,0 +1,8 @@
+{
+  "name": "uooc-playback-helper",
+  "version": "2.9.2",
+  "private": true,
+  "description": "优课联盟浏览器播放助手",
+  "scripts": { "test": "node --test", "check": "node --check uooc-helper.user.js" },
+  "devDependencies": { "jsdom": "^26.1.0" }
+}
