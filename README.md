@@ -1,10 +1,20 @@
-# UOOC 自动播放助手
+# UOOC-Auto · 优课联盟自动学习助手
 
-**视频在后台播，你在前台写报告、查资料。** 切换窗口后视频暂停，助手会尝试续播。上一节播完，它会展开课程目录，接着打开下一节。
+**视频在后台连播，章节测验按需自动答题、填入答案并交卷。** 一个 Tampermonkey 油猴脚本，登录 UOOC 后直接在课程页使用。
 
-开启可选的 DeepSeek 自动答题后，在已适配的课程页面上，助手还能处理视频弹题、填写章节测验、确认交卷，等平台显示完成后再进入下一项。需要补图或人工处理时，看一眼浏览器标签页标题就知道。
+[**安装 v2.9.2**](https://raw.githubusercontent.com/nokofine2212-max/UOOC-Auto/v2.9.2/uooc-helper.user.js) · [正式版说明](https://github.com/nokofine2212-max/UOOC-Auto/releases/tag/v2.9.2) · [查看源码](./uooc-helper.user.js) · [版本记录](./CHANGELOG.md) · [反馈问题](https://github.com/nokofine2212-max/UOOC-Auto/issues)
 
-[**安装 v2.9.2**](https://raw.githubusercontent.com/nokofine2212-max/uooc-playback-helper/v2.9.2/uooc-helper.user.js) · [正式版说明](https://github.com/nokofine2212-max/uooc-playback-helper/releases/tag/v2.9.2) · [查看源码](./uooc-helper.user.js) · [版本记录](./CHANGELOG.md) · [反馈问题](https://github.com/nokofine2212-max/uooc-playback-helper/issues)
+## 快速开始
+
+1. 在电脑浏览器安装 [Tampermonkey](https://www.tampermonkey.net/)，允许用户脚本运行，再点上方「安装 v2.9.2」。油猴里显示的名称仍是「UOOC 自动播放助手（本地版）」。
+2. 登录[优课联盟](https://www.uooc.net.cn/)，打开第一节未完成的视频，选「视频模式」并勾选「后台续播」，点「继续学习」。播放无需 API Key。
+3. 想集中做章节练习？看完视频后手动切到「测试模式」，按[自动答题设置](#安装与自动答题设置)配置 DeepSeek。首次使用建议关闭自动提交，先核对答案。仅在课程允许的练习中使用。
+
+## 选一种适合你的用法
+
+- **切换窗口也想继续播放**　支持静音、1～2 倍速和跨章节连播。视频因窗口失焦暂停时，助手会尝试恢复播放。
+- **想把测验留到最后**　视频模式会记下沿途的测验。测试模式可先做无需补图的试卷，再集中完成含图题目。若课程要求逐章解锁，选常规模式。
+- **遇到公式、共用题图或多空题**　助手自动提取文字，你可以在 [AI 对话框](#ai-对话框怎么用)里补一张截图或几句文字。支持一图多题，也能按顺序填写同一题里的文本框和下拉菜单。
 
 ## 操作面板
 
@@ -16,7 +26,7 @@
 
 本文截图来自 v2.9.2 在本地 Chrome 中的实际运行界面。课程、题目和 AI 回复均使用模拟数据。点击图片可以查看大图。
 
-## 第一次用，推荐先看视频，再集中做测试
+## 推荐流程
 
 **视频模式连续播放 → 手动切换到测试模式 → 扫描模式优先完成无需补图的测验 → 集中完成含图题目**
 
@@ -97,7 +107,7 @@
 
 ## 安装与自动答题设置
 
-1. 在 Chrome 或 Edge 安装 [Tampermonkey](https://www.tampermonkey.net/)，允许用户脚本运行，再点击 [下载正式版](https://github.com/nokofine2212-max/uooc-playback-helper/releases/download/v2.9.2/uooc-helper.user.js)。如果浏览器只下载了文件，可用文本编辑器打开 `uooc-helper.user.js`，将全文粘贴到油猴的新建脚本中保存。已有旧版时请直接替换，避免重复运行。
+1. 在 Chrome 或 Edge 安装 [Tampermonkey](https://www.tampermonkey.net/)，允许用户脚本运行，再点击 [下载正式版](https://github.com/nokofine2212-max/UOOC-Auto/releases/download/v2.9.2/uooc-helper.user.js)。如果浏览器只下载了文件，可用文本编辑器打开 `uooc-helper.user.js`，将全文粘贴到油猴的新建脚本中保存。已有旧版时请直接替换，避免重复运行。
 2. 登录[优课联盟](https://www.uooc.net.cn/)，打开课程视频。选择「视频模式」，勾选「后台续播」，按需设置静音和 1～2 倍速，点击「继续学习」。**只用播放功能无需 API Key**，遇到弹题可自行作答。
 3. 如需自动作答，展开「模型与自动答题设置」，填写自己的 DeepSeek API Key，测试连接并保存。勾选「启用弹题与测验自动答题」「自动填写」和「自动提交并继续」。有图片时选择「Flash · 图文」和「文字加题图」。文字与图文的提交开关分别保存，图文自动提交默认关闭。
 
@@ -109,12 +119,14 @@
 - **显示「待补图」或「待核对」**　展开列表查看具体题目。刷新后可能需要重新选择本地截图。
 - **找不到下一节**　手动展开对应章节，选中要继续的任务，再点「继续学习」。
 
-## 使用前请留意
+## 费用与隐私
 
 - AI 默认关闭。启用后，文字自动提交默认开启。部分无图选择弹题在模型不确定时可能先提交 A，再根据反馈重答。我们课程的视频弹题不计分，其他课程和章节测验请先核实规则。仅在获准的练习场景使用。
 - 使用 AI 时，题目、选项、附图和相关对话会按需发送至 `api.deepseek.com`，调用按账户计费。密钥由油猴存储，请仅在可信页面输入，上传截图前裁去个人信息。
 
 ---
+
+[反馈问题](https://github.com/nokofine2212-max/UOOC-Auto/issues/new) 时请附上浏览器版本、学习模式、操作步骤和面板提示。请遮住姓名、学号、账号和 API Key。
 
 **UOOC Playback Helper Contributors** · 由 [@nokofine2212-max](https://github.com/nokofine2212-max) 和 [@Thouface-byte](https://github.com/Thouface-byte) 共同开发。非官方项目，暂未添加开源许可证。
 
