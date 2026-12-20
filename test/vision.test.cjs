@@ -84,6 +84,10 @@ test('图片模式支持上传与粘贴，并可分别保存两种模式的自�
   assert.equal(autoVerify.checked, true);
   autoVerify.click();
   assert.equal(storage.get('uooc-local-deepseek-v1').autoVerify, false);
+  const autoCapture = shadow.getElementById('ai-auto-capture');
+  assert.equal(autoCapture.checked, true);
+  autoCapture.click();
+  assert.equal(storage.get('uooc-local-deepseek-v1').autoCapture, false);
   assert.equal(JSON.stringify(f.adapter.diagnostics()).includes(png), false);
 });
 

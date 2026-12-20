@@ -22,7 +22,9 @@ test('页面含 module.exports 时，油猴面板仍然启动', (t) => {
   window.module = { exports: original };
   window.setInterval = () => 0;
   window.eval(script);
-  assert.doesNotMatch(script.slice(0, script.indexOf('// ==/UserScript==')), /^\/\/ @require\s/m);
+  const header = script.slice(0, script.indexOf('// ==/UserScript=='));
+  assert.match(header, /^\/\/ @require\s+https:\/\/cdn\.jsdelivr\.net\/npm\/html2canvas@1\.4\.1\/dist\/html2canvas\.min\.js$/m);
+  assert.match(header, /^\/\/ @connect\s+\*$/m);
   assert.equal(window.module.exports, original);
   assert.match(window.document.querySelector('#uooc-local-helper').shadowRoot.querySelector('header').textContent, /UOOC 助手 v/);
 });
