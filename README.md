@@ -9,7 +9,7 @@
 ## 安装与使用
 
 1. 在 Chrome 或 Edge 安装 [Tampermonkey](https://www.tampermonkey.net/)，按扩展提示允许用户脚本运行。
-2. 打开 [uooc-helper.user.js](./uooc-helper.user.js)，复制完整源码，在 Tampermonkey 中新建脚本，替换模板并保存。升级时替换已有脚本，避免重复运行。
+2. [安装当前主分支脚本](https://raw.githubusercontent.com/nokofine2212-max/uooc-playback-helper/main/uooc-helper.user.js)，在扩展提示中核对版本和权限。如果没有出现安装提示，打开 [uooc-helper.user.js](./uooc-helper.user.js)，复制完整源码，在 Tampermonkey 中新建脚本，替换模板并保存。升级时替换已有脚本，避免重复运行。
 3. 登录[优课联盟](https://www.uooc.net.cn/)，进入课程学习页并展开章节。核对面板标题为「UOOC 助手 v2.9.2」。
 4. 先检查自动验证、自动填写和自动提交开关。选择模式后点击「继续学习」。需要接管时点击「停止」，已提交的操作无法由停止按钮撤回。
 
@@ -48,4 +48,6 @@ npm test
 
 参阅[版本记录](./CHANGELOG.md)、[测试目录](./test/)和[评估报告](./REVIEW.md)。反馈问题时请附脚本版本、浏览器版本、模式、复现步骤、预期和实际结果。
 
-本仓库暂未指定开源许可证。
+## 作者与许可
+
+由 **UOOC Playback Helper Contributors** 共同开发与维护。欢迎通过 Issues 提交问题和建议。本仓库公开供查阅，暂未授予开源许可证。如需修改、分发或在其他项目中使用，请先联系作者确认授权。
