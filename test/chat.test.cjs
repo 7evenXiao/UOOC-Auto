@@ -141,7 +141,8 @@ test('多问共用图和独立公式图乱序上传，回答按钮只请求一�
     <label class="ti-a"><input name="q2" type="radio">乙</label></div></div></div>`;
   const f = setup(t, html, { autoSubmitImage: true });
   let fetches = 0, submissions = 0;
-  f.window.fetch = async () => { fetches++; throw new Error('CORS'); };
+  const pngBytes = new f.window.Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+  f.window.fetch = async () => { fetches++; return { ok: true, status: 200, arrayBuffer: async () => pngBytes.buffer }; };
   f.doc.getElementById('submit').onclick = () => {
     submissions++;
     f.doc.querySelector('.testPaper-Top').textContent = '得分：100';
@@ -156,20 +157,23 @@ test('多问共用图和独立公式图乱序上传，回答按钮只请求一�
   const content = body.messages.at(-1).content;
   const payload = JSON.parse(content[0].text);
   assert.deepEqual(payload.questions.map((q) => [q.needsSharedImage, q.needsLocalImage]), [[true,false],[true,true]]);
-  assert.equal(content.length, 3);
+  assert.equal(content.length, 5, '两张上传图 + 两张网页提取图 + 文本');
+  assert.equal(payload.images.length, 4);
+  assert.equal(payload.imageBindings.length, 4);
   assert.match(body.messages[0].content, /imageIds/);
+  // 上传图 1、2 与网页原图 3（共用电路）、4（局部公式）一起发送，模型返回对应 imageIds。
   f.resolve(f.requests[0], { results: [
-    { id: 2, answers: [2], imageIds: [2,1], uncertain: false },
-    { id: 1, answers: ['10'], imageIds: [2], uncertain: false }
+    { id: 2, answers: [2], imageIds: [2, 1, 4], uncertain: false },
+    { id: 1, answers: ['10'], imageIds: [2, 3], uncertain: false }
   ] });
   await task;
   for (let i = 0; i < 50 && !submissions; i++) await new Promise((done) => setTimeout(done, 10));
-  assert.equal(fetches, 0);
+  assert.equal(fetches, 2, '网页共用图和局部公式图都会尝试读取');
   assert.equal(f.requests.length, 1);
   assert.equal(submissions, 1, f.get('status').textContent);
   assert.equal(f.doc.querySelector('textarea').value, '10');
   assert.ok(f.doc.querySelectorAll('input')[1].checked);
-  assert.match(f.get('messages').textContent, /小问 2 · 图 2、1/);
+  assert.match(f.get('messages').textContent, /小问 2 · 图 2、1、4/);
 });
 
 for (const [reason, ids] of [['遗漏图片', [1]], ['编号越界', [1,3]], ['重复编号', [2,2]], ['未返回编号', undefined]]) {

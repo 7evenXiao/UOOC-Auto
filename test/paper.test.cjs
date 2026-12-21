@@ -94,7 +94,7 @@ test('两次手动验证失败后继续等待，明确通过且提交按钮启�
   assert.equal(f.state.paused, false);
 });
 
-for (const completion of ['目录完成标记', '测验通过弹窗']) {
+for (const completion of ['目录完成标记', '测验通过弹窗', '带逗号的通过提示']) {
   test(`手动验证后确认外层交卷窗口，等待${completion}再进入下一部分`, async (t) => {
     const f = setup();
     t.after(() => f.dom.window.close());
@@ -153,10 +153,12 @@ for (const completion of ['目录完成标记', '测验通过弹窗']) {
     } else {
       f.doc.body.insertAdjacentHTML('beforeend', '<div class="layui-layer-dialog"><div class="layui-layer-content">测验通过！</div><button>确定</button></div>');
       const result = f.doc.querySelector('.layui-layer-dialog');
+      if (completion === '带逗号的通过提示') result.querySelector('.layui-layer-content').textContent = '测验通过，可以继续后面的学习！';
       result.querySelector('button').onclick = () => { result.hidden = true; };
     }
     advance(); await f.flush();
     tick(); tick(); tick();
+    if (completion === '带逗号的通过提示') assert.equal(f.doc.querySelector('.layui-layer-dialog').hidden, true);
     assert.deepEqual(f.clicks, ['testA', 'videoB']);
     assert.equal(f.state.paused, false);
     assert.deepEqual({ opens, verificationClicks, confirms, requests: f.counts().requests }, { opens: 1, verificationClicks: 1, confirms: 1, requests: 2 });

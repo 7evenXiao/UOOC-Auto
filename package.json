@@ -1,6 +1,6 @@
 {
   "name": "uooc-playback-helper",
-  "version": "3.0.1",
+  "version": "3.2.0",
   "private": true,
   "description": "优课联盟浏览器播放助手",
   "scripts": {

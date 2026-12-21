@@ -270,7 +270,7 @@ const blank = (stem) => '<div class="queContainer"><div class="ti-q-c">' + stem 
   '</div><label>第1空</label><textarea></textarea></div>';
 const picture = '<img src="https://figures.example.net/gain.png">';
 const flush = () => new Promise(resolve => setImmediate(resolve));
-function batchFixture(t, first, { autoSubmitImage=true, complete=true, papers={}, fromVideo=false, html } = {}) {
+function batchFixture(t, first, { autoSubmitImage=true, complete=true, papers={}, html } = {}) {
   const f = setup(t, { html, ai:{enabled:true,autoFill:true,autoSubmitImage,autoSubmitText:true,model:'deepseek-flash'} });
   const requests = [], submissions = [];
   f.w.GM_xmlhttpRequest = req => {
@@ -286,10 +286,7 @@ function batchFixture(t, first, { autoSubmitImage=true, complete=true, papers={}
   };
   const box = f.doc.createElement('main');
   f.doc.body.append(box);
-  if (fromVideo) {
-    f.mode(); f.start(); f.end(); f.tick(); f.end();
-    f.clicked.length = 0;
-  }
+
   f.onSelect(el => {
     const key = el.dataset.taskId;
     if (el.id.startsWith('folder')) {
@@ -499,28 +496,16 @@ test('测试模式按待测验顺序提交，忽略已通过的项目，不回�
   assert.equal(f.doc.title,'【已完成】电子技术');
 });
 
-test('先完成后续两卷，回到缺图卷复用首题答案，文件和粘贴均能续答', async t => {
-  const f = batchFixture(t,blank('题一')+blank('题二'+picture)+blank('题三'+picture));
-  await f.startBatch();
-  assert.equal(f.box.querySelector('textarea').value,'');
-  await f.waitForImages();
-  assert.deepEqual(f.clicked,['t1','t2','t3','t1']);
-  assert.equal(f.requests.length,3,f.get('log').textContent);
+test('缺图卷原地保留前题，上传和粘贴续答后再处理下一卷',async t=>{
+  const f=batchFixture(t,blank('题一')+blank('题二'+picture)+blank('题三'+picture));
+  await f.startBatch(); await f.waitForImages();
+  assert.equal(f.box.querySelector('textarea').value,'答案1');
+  assert.deepEqual(f.clicked,['t1']);
   assert.equal(f.get('image-question').value,'2');
-  assert.equal(f.doc.title,'【待补图】电子技术');
-  assert.deepEqual(f.submissions,[['t2','答案2'],['t3','答案3']]);
-  assert.equal(f.get('review-list').querySelectorAll('.review-slot').length,2);
   await f.upload();
-  assert.equal(f.requests.length,4,f.get('log').textContent);
   assert.equal(f.get('image-question').value,'3');
-  assert.equal(f.requests[3][1].type,'image_url');
-  await f.paste();
-  await f.step(14);
-  assert.deepEqual(f.clicked,['t1','t2','t3','t1'],f.get('log').textContent);
-  assert.deepEqual(f.submissions,[['t2','答案2'],['t3','答案3'],['t1','答案1','答案4','答案5']]);
-  assert.equal(f.requests.length,5);
-  assert.equal(typeof f.requests[1],'string');
-  assert.equal(f.get('input-mode').value,'text');
+  await f.paste(); await f.step(14);
+  assert.deepEqual(f.submissions,[['t1','答案1','答案2','答案3'],['t2','答案4'],['t3','答案5']]);
 });
 
 test('点击停止后，补图不会重启已取消的批量任务',async t=>{
@@ -530,12 +515,12 @@ test('点击停止后，补图不会重启已取消的批量任务',async t=>{
   f.get('stop').click();
   await f.paste();
   await f.step(3);
-  assert.equal(f.requests.length,2);
-  assert.equal(f.get('review-list').children.length,1);
+  assert.equal(f.requests.length,0);
+  assert.equal(f.get('review-list').children.length,3);
   assert.equal(f.get('image-question').disabled,false);
 });
 
-test('第一章缺图，第二章交卷等待确认，完成后回到折叠的第一章补图',async t=>{
+test('第一章补图并确认提交后才展开第二章',async t=>{
   const section = n => '<li id="s'+n+'"><div class="basic" id="folder'+n+'">章节'+n+'</div>'+
     '<div class="resourcelist" hidden>'+row('t'+n,'测验')+'</div></li>';
   const html = '<ul class="rank-1">'+section(1)+section(2)+'</ul>';
@@ -543,16 +528,13 @@ test('第一章缺图，第二章交卷等待确认，完成后回到折叠的�
   await f.startBatch();
   assert.deepEqual(f.clicked,['folder1','t1']);
   await f.step(9);
+  assert.deepEqual(f.clicked,['folder1','t1']);
+  await f.waitForImages(); await f.upload(); await f.step(3);
+  assert.deepEqual(f.submissions,[['t1','答案1']]);
+  f.item('t1').classList.add('complete'); await f.step(8);
   assert.deepEqual(f.clicked,['folder1','t1','folder2','t2']);
-  assert.deepEqual(f.submissions,[['t2','答案1']]);
-  assert.equal(f.get('image-question').disabled,false);
-  f.item('t2').classList.add('complete');
-  await f.waitForImages();
-  assert.deepEqual(f.clicked.slice(-2),['folder1','t1']);
-  await f.upload(); await f.step(4);
-  assert.deepEqual(f.submissions,[['t2','答案1'],['t1','答案2']]);
-  assert.equal(f.get('review-list').children.length,1);
-  f.item('t1').classList.add('complete'); await f.step(2);
+  assert.deepEqual(f.submissions,[['t1','答案1'],['t2','答案2']]);
+  f.item('t2').classList.add('complete'); await f.step(3);
   assert.equal(f.doc.title,'【已完成】电子技术');
 });
 
@@ -565,22 +547,13 @@ test('空回复重试后独立待核对，后续测验和缺图回访正常进�
     } else return normal(req);
   };
   await f.startBatch(); await f.waitForImages();
-  assert.deepEqual(f.clicked,['t1','t2','t3','t1']);
+  assert.deepEqual(f.clicked,['t1']);
+  await f.upload(); await f.step(12);
   assert.match(f.get('review-list').textContent,/模型回复为空/);
-  assert.equal(f.get('review-list').querySelectorAll('.review-slot').length,1);
-  await f.upload(); await f.step(4);
-  assert.deepEqual(f.submissions.map(s=>s[0]),['t3','t1']);
+  assert.deepEqual(f.submissions.map(s=>s[0]),['t1','t3']);
   assert.equal(f.doc.title,'【待核对】电子技术');
 });
 
-test('扫描中手动继续跳过未确认试卷，保留待核对，不重复提交',async t=>{
-  const f = batchFixture(t,blank('题一'),{complete:false});
-  await f.startBatch(); await f.step(3);
-  f.start(); await f.step(4);
-  assert.deepEqual(f.clicked,['t1','t2'],f.get('log').textContent);
-  assert.deepEqual(f.submissions.map(s=>s[0]),['t1','t2']);
-  assert.match(f.get('review-list').textContent,/提交未确认/);
-});
 
 test('扫描提交超时后刷新再继续，不重新展开已经扫描的章节',async t=>{
   const section = n => '<li id="s'+n+'"><div class="basic" id="folder'+n+'">章节'+n+'</div>'+
@@ -616,19 +589,18 @@ test('恢复时只重开未扫完的父章节，不重开已处理的小节',asy
   assert.deepEqual(g.clicked,['parent','folder2','t2'],g.get('log').textContent);
 });
 
-test('顺序模式在首卷原地等图，补齐提交后继续，模式随刷新保留',async t=>{
+test('测试模式在首卷原地等图，补齐提交后继续，模式随刷新保留',async t=>{
   const f = batchFixture(t,blank('图'+picture));
-  assert.ok(f.get('test-order').hidden);
-  f.mode('test'); f.get('test-order').click(); f.start();
+  assert.equal(f.get('test-order'),null);
+  f.mode('test'); f.start();
   await f.waitForImages(); f.start(); await f.step(4);
   assert.deepEqual(f.clicked,['t1']);
   assert.equal(f.requests.length,0);
   await f.upload(); await f.step(12);
   assert.deepEqual(f.submissions.map(s=>s[0]),['t1','t2','t3'],f.get('log').textContent);
   const g = setup(t,{saved:f.save()});
-  assert.match(g.get('test-order').textContent,/顺序模式/);
-  g.get('test-order').click();
-  assert.match(g.get('test-order').textContent,/扫描模式/);
+  assert.equal(g.get('test-order'),null);
+  assert.equal(g.get('study-mode').value,'test');
 });
 
 test('平台没有确认通过时保留原任务，不会重复提交或提前切卷',async t=>{
@@ -645,10 +617,10 @@ test('平台没有确认通过时保留原任务，不会重复提交或提前�
 test('图文自动提交未启用时，补图后等勾选再继续',async t=>{
   const f = batchFixture(t,blank('题图'+picture),{autoSubmitImage:false});
   await f.startBatch(); await f.waitForImages(); await f.upload(); await f.step();
-  assert.equal(f.requests.length,2);
+  assert.equal(f.requests.length,0);
   assert.equal(f.get('ai-submit').checked,false);
   f.get('ai-submit').click();
-  await f.step(3);
+  await f.step(12);
   assert.equal(f.submissions.length,3,f.get('log').textContent);
 });
 
@@ -662,10 +634,10 @@ test('图文模式跨域读取失败后定位共用图，两小问复用一张�
   await f.startBatch(); await f.waitForImages();
   assert.equal(f.get('image-question').value,'group:1',f.get('log').textContent);
   await f.upload();
-  assert.equal(f.requests.length,3,f.get('log').textContent);
+  assert.equal(f.requests.length,1,f.get('log').textContent);
   assert.equal(f.get('image-question').value,'2');
-  await f.paste(); await f.step(2);
-  assert.equal(f.requests[3].length,3);
+  await f.paste(); await f.step(12);
+  assert.equal(f.requests[1].length,3);
   assert.equal(f.submissions.length,3,f.get('log').textContent);
 });
 
@@ -677,8 +649,8 @@ test('待补图时网页换题，旧等待失效，禁止把补图带给下一�
   assert.equal(f.get('start').disabled,false);
   assert.equal(f.get('image-question').disabled,false);
   await f.upload(); await f.step();
-  assert.equal(f.requests.length,2);
-  assert.equal(f.submissions.length,2);
+  assert.equal(f.requests.length,0);
+  assert.equal(f.submissions.length,0);
 });
 
 test('切卷时上一份结果页仍可见，既不答旧题也不误删新测验',async t=>{
@@ -718,7 +690,7 @@ test('模型明确提示缺图时等待补图，普通不确定回复单列为�
 });
 
 test('未开启提交时拒绝批量运行，原有单项定位仍然可用',async t=>{
-  const f = batchFixture(t,blank('第一题'),{fromVideo:true});
+  const f = batchFixture(t,blank('第一题'));
   f.get('ai-submit').click();
   await f.startBatch();
   assert.deepEqual(f.clicked,[]);
@@ -728,68 +700,35 @@ test('未开启提交时拒绝批量运行，原有单项定位仍然可用',asy
   assert.equal(f.requests.length,0);
 });
 
-test('两份试卷缺图时先交完整卷，再倒序选图，各卷只收到各自的文件', async t => {
+test('视频结束后自动进入测试模式，按顺序提交，完成后停止', async t => {
+  const f = batchFixture(t,blank('测验一'));
+  f.mode(); f.start(); f.end(); f.tick(); f.end();
+  assert.equal(f.get('study-mode').value,'test');
+  await f.step(16);
+  assert.deepEqual(f.submissions.map(s=>s[0]),['t1','t2','t3'],f.get('log').textContent);
+  assert.equal(f.get('status').textContent,'已全部完成');
+});
+
+for (const mode of ['video','test']) test(mode+' 没有待做测验时无需密钥，直接完成', t => {
+  const f = setup(t);
+  for (const id of ['t1','t2','t3']) f.item(id).classList.add('complete');
+  f.mode(mode); f.start();
+  if (mode === 'video') { f.end(); f.tick(); f.end(); }
+  f.tick(2);
+  assert.equal(f.get('study-mode').value,'test');
+  assert.equal(f.get('status').textContent,'已全部完成');
+  assert.equal(f.doc.title,'【已完成】电子技术');
+  assert.equal(f.calls(),0);
+});
+
+test('多份缺图测验只等待当前卷，补图后继续，图片互不串用', async t => {
   const f = batchFixture(t,blank('电路A'+picture),{papers:{t3:blank('电路B'+picture)}});
   await f.startBatch(); await f.waitForImages();
-  assert.deepEqual(f.clicked,['t1','t2','t3','t1']);
-  assert.deepEqual(f.submissions,[['t2','答案1']]);
-  assert.match(f.get('review-count').textContent,/待补图.*2/);
-  assert.ok(f.get('review').open);
-  await f.selectSlot(1,'1','b.png');
-  assert.equal(f.requests.length,1);
-  assert.match(f.get('review-list').textContent,/已选/);
-  assert.doesNotMatch(JSON.stringify(f.save()),/电路A|答案1|b\.png|base64/);
-  await f.selectSlot(0,'1','a.png');
-  await f.step(12);
-  assert.deepEqual(f.submissions,[['t2','答案1'],['t1','答案2'],['t3','答案3']],f.get('log').textContent);
-  assert.deepEqual(f.requests.slice(1).map(msg=>f.w.atob(msg[1].image_url.url.split(',')[1])),['a.png','b.png']);
-  assert.ok(f.get('review').hidden);
+  assert.deepEqual(f.clicked,['t1']);
+  await f.selectSlot(0,'1','a.png'); await f.step(10); await f.waitForImages();
+  assert.deepEqual(f.clicked,['t1','t2','t3']);
+  assert.deepEqual(f.submissions.map(s=>s[0]),['t1','t2']);
+  await f.selectSlot(0,'1','b.png'); await f.step(6);
+  assert.deepEqual(f.requests.filter(Array.isArray).map(msg=>f.w.atob(msg[1].image_url.url.split(',')[1])),['a.png','b.png']);
   assert.equal(f.doc.title,'【已完成】电子技术');
-});
-
-test('后续试卷重开时题干已换，不发送已暂存的旧图，不套用旧答案', async t => {
-  const papers = {t2:blank('条件A')+blank('原图'+picture)};
-  const f = batchFixture(t,blank('电路'+picture),{papers});
-  await f.startBatch(); await f.waitForImages();
-  await f.selectSlot(1,'2','stale.png');
-  papers.t2 = blank('条件B')+blank('新图'+picture);
-  await f.upload(); await f.step(8);
-  assert.ok(f.get('image-question').disabled,f.get('log').textContent);
-  assert.equal(f.get('image-question').value,'2');
-  assert.equal(f.submissions.length,2);
-  assert.match(f.requests.at(-1),/条件B/);
-  assert.ok(!JSON.stringify(f.requests).includes(f.w.btoa('stale.png')));
-  await f.paste(); await f.step(3);
-  assert.deepEqual(f.submissions.at(-1),['t2','答案4','答案5']);
-});
-
-test('全部试卷缺图时只扫描一轮，保持等待且刷新保存缺图编号', async t => {
-  const f = batchFixture(t,blank('图A'+picture),{papers:{t2:blank('图B'+picture),t3:blank('图C'+picture)}});
-  await f.startBatch(); await f.waitForImages(); await f.step(5);
-  assert.deepEqual(f.clicked,['t1','t2','t3','t1']);
-  assert.equal(f.requests.length,0);
-  assert.equal(f.get('review-list').querySelectorAll('.review-slot').length,3);
-  f.get('stop').click();
-  const g = setup(t,{saved:f.save()});
-  assert.match(g.get('review-count').textContent,/待补图.*3/);
-  assert.equal(g.get('review-list').querySelectorAll('.review-slot').length,3);
-  assert.deepEqual(g.clicked,[]);
-});
-
-test('平台要求先完成前一测验时，回到缺图卷补图，完成后再打开被锁任务', async t => {
-  const f = batchFixture(t,blank('前置题'+picture));
-  await f.startBatch();
-  f.onSelect(el => {
-    if (el !== f.item('t2')) return;
-    f.doc.body.insertAdjacentHTML('beforeend','<div class="toast">请先完成上一节测验</div>');
-    return true;
-  });
-  await f.step();
-  f.doc.querySelector('.toast').remove();
-  await f.waitForImages();
-  assert.deepEqual(f.clicked,['t1','t2']);
-  assert.deepEqual(f.submissions,[]);
-  await f.upload(); await f.step(2);
-  assert.equal(f.submissions[0][0],'t1');
-  assert.equal(f.clicked.at(-1),'t2');
 });

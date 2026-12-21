@@ -88,11 +88,15 @@ test('图片模式支持上传与粘贴，并可分别保存两种模式的自�
   assert.equal(autoCapture.checked, true);
   autoCapture.click();
   assert.equal(storage.get('uooc-local-deepseek-v1').autoCapture, false);
+  const autoRetry = shadow.getElementById('ai-auto-retry');
+  assert.equal(autoRetry.checked, true);
+  autoRetry.click();
+  assert.equal(storage.get('uooc-local-deepseek-v1').autoRetry, false);
   assert.equal(JSON.stringify(f.adapter.diagnostics()).includes(png), false);
 });
 
-test('用户上传截图先预览，不调用API；答题后自动逐空填入且默认不提交', async () => {
-  const f = fixture(); let requests = 0;
+test('用户上传截图先预览，不调用API；答题后自动逐空填入且默认不提交', async (t) => {
+  const f = fixture(); t.after(() => f.dom.window.close()); let requests = 0;
   f.dom.window.localStorage.setItem('uooc-local-playback-v1', JSON.stringify({ inputMode: 'image' }));
   f.dom.window.GM_getValue = (key, fallback) => key === 'uooc-local-deepseek-key' ? 'mock-key' : key === 'uooc-local-deepseek-v1' ? { enabled: true, autoSubmit: true, model: 'deepseek-flash' } : fallback;
   f.dom.window.GM_xmlhttpRequest = (options) => {
@@ -108,11 +112,12 @@ test('用户上传截图先预览，不调用API；答题后自动逐空填入�
   await new Promise((done) => setTimeout(done, 40));
   assert.equal(requests, 0); assert.equal(shadow.getElementById('image-preview').hidden, false);
   shadow.getElementById('answer-paper').click();
-  await new Promise((done) => setTimeout(done, 500));
+  for (let i = 0; i < 100 && !/手动提交/.test(shadow.getElementById('status').textContent); i++) {
+    await new Promise((done) => setTimeout(done, 25));
+  }
   assert.equal(requests, 1);
   assert.deepEqual(Array.from(f.dom.window.document.querySelectorAll('textarea'), (el) => el.value), ['-5','8']);
   assert.match(shadow.getElementById('status').textContent, /手动提交/);
-  f.dom.window.close();
 });
 
 function uploadFixture(t, { api = false, threeQuestions = false } = {}) {
