@@ -3,7 +3,7 @@
 ![version](https://img.shields.io/badge/version-v3.2.0-blue)
 ![Tampermonkey](https://img.shields.io/badge/Tampermonkey-userscript-orange)
 
-**视频在后台连播，播完自动转到测验。你可以切到前台做自己的事，需要时随时接手。**
+**视频在后台连播，播完自动完成测验。你可以切到前台做自己的事，需要时随时接手。**
 
 UOOC-Auto 是一款用于 [UOOC 优课联盟](https://www.uooc.net.cn/) 的油猴脚本。选好「视频模式」，点一次「继续学习」，助手会沿目录跨章节播放。配置好 DeepSeek 和自动提交后，视频播完就会按顺序处理剩余测验，自动读题、获取题图、填写答案、交卷，直到显示「已全部完成」。
 
